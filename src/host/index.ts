@@ -15,6 +15,7 @@
 //   Client 用 fetch 访问。
 
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { 执行 } from '../controller.ts'
 import { 取命令 } from '../commands.ts'
@@ -59,11 +60,25 @@ interface 最小响应 {
 }
 
 interface WebServer {
-  register?: (opts: {
-    kind: string
-    path: string
-    handler: (req: 最小请求, res: 最小响应) => void
-  }) => () => void
+  register?: (opts: { kind: string; path: string } & (
+    | { handler: (req: 最小请求, res: 最小响应) => void }
+    | { resource: (request: Request) => Promise<Response> }
+  )) => () => void
+}
+
+export async function 读界面主题(request: Request): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
+  }
+  try {
+    const text = await readFile(join(PACKAGE_ROOT, '主题设置.json'), 'utf8')
+    JSON.parse(text)
+    return new Response(request.method === 'HEAD' ? null : text, { headers: {
+      'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    } })
+  } catch (err) {
+    return new Response(null, { status: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 500 })
+  }
 }
 
 // ── DSH 模型服务（只碰 stream / currentSelection，形状松）──────────────
@@ -384,6 +399,9 @@ export function apply(ctx: unknown, _config: Record<string, unknown> = {}): void
   // 整块失败只影响面板（浏览器那边看不到项目），不影响 Host 其余部分。
   try {
     c.inject?.(['webServer'], (scope) => {
+      scope.effect?.(() => scope.webServer?.register?.({
+        kind: 'exact', path: '/blueprint-tree/theme', resource: 读界面主题,
+      }), name + ' 界面主题')
       const ws = scope.webServer
       if (!ws || typeof ws.register !== 'function') {
         log('webServer 服务不可用，面板 API 未注册')

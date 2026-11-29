@@ -27,7 +27,7 @@
   "main": "src/host/index.ts",
   "exports": {
     ".": "./src/host/index.ts",
-    "./client": "./src/client/index.js",
+    "./client": "./src/client/blueprint-view.js",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
@@ -36,6 +36,7 @@
     "assets/",
     "locale/*.json",
     "cordis.patch.yml",
+    "主题设置.json",
     "README.md",
     "README.en.md",
     "README.zh.md",
