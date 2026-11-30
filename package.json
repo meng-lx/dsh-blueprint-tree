@@ -1,7 +1,7 @@
 {
   "name": "dsh-blueprint-tree",
   "version": "0.1.1",
-  "description": "可执行的项目蓝图：AI 只改一个格子，范围由连线限制，人和 AI 都按同一张图核对。",
+  "description": "把项目画成谁先跑、谁拿谁数据的图：AI 只改一格，你只审一格。",
   "keywords": [
     "deepseek",
     "harness",
