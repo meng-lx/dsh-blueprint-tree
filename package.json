@@ -1,7 +1,7 @@
 {
   "name": "dsh-blueprint-tree",
   "version": "0.1.1",
-  "description": "DeepSeek Harness 的可执行蓝图插件：用子蓝图组织项目，把单元依赖画出来，让 AI 按范围改，让人按图检查。",
+  "description": "可执行的项目蓝图：AI 只改一个格子，范围由连线限制，人和 AI 都按同一张图核对。",
   "keywords": [
     "deepseek",
     "harness",
