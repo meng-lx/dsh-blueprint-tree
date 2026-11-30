@@ -1,16 +1,17 @@
-// arrange —— 自动排列（用户 2026-11-16）
+// arrange —— 自动排列（用户 2026-11-16，算法按用户 2026-11-30 的口径重写）
 //
-// 原话：
-//   「我圈的这个地方放一个自动排列按钮,自动排列开始在其他单元上面,
-//    结束在其他单元下面,其他单元根据普通向量的关系上下排列,尽量别让普通向量交叉」
+// 用户 2026-11-30 的规则（原话要点）：
+//   「设 m 为一合适的数字，n 为上层单元下游个数，i 为当前单元是上游第几个下游，
+//     坐标轴向下为正、向右为正。一、开始为 (0,0)，清空其他单元坐标；
+//     二、上轮设置单元的下游为 (x + i*m, y + m)，跳过已有坐标的单元 ——
+//         跳过那条改成**深覆盖浅**；执行完毕后对同样 y 的单元统计 x，
+//         从小到大间隔为 m 排列，中点大致为 0；
+//     间隔宽度在最后一步取 max(2*取最大(上一层 x 最大值, 下层 x 最大值)/(本层个数+1), m)，
+//     从上往下跑一遍就够了。」
+//   连不到结束的单元，x 前加负号（统一到左边）；连不到开始的单元从结束倒着算、
+//   排在最右边；两头都不连的，统一排在开始那一排的右边、间隔 m。
 //
-// 做法（分层 + 交叉减少，就是 Sugiyama 那套的简化版）：
-//   ① 分层：开始固定第 0 层；其他单元按普通向量（下层）取**最长路径**深度；
-//      结束固定在最后一层；从开始走不到的单元，按它自己的最长链从第 1 层开始铺。
-//   ② 层内排序：用重心法（barycenter）来回扫几轮，让上下两层的连线尽量不交叉。
-//   ③ 落坐标：x = 60 + i*150，y = 50 + 层*110（跟客户端算布局的间距保持一致）。
-//
-// 「循环向量」是回边，不占格子、不写坐标（跟客户端的画法一致）。
+// 这里按上面逐条实现；「循环向量」是回边，不占格子、不写坐标（跟客户端画法一致）。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -39,112 +40,190 @@ function 普通出边(u: 单元, 表: Map<string, 单元>): string[] {
   })
 }
 
-/** 只走普通向量（不穿过循环向量），算每个单元到「能从起点走到的最深处」 */
-function 算层(单元们: 单元[], 开始?: string): Map<string, number> {
-  const 表 = new Map(单元们.map((u) => [u.名, u]))
+/** 从某个单元出发，走普通出边能到的所有单元（含自己） */
+function 走得到(起点: string, 出边: Map<string, string[]>): Set<string> {
+  const 到 = new Set<string>()
+  const 队 = [起点]
+  while (队.length) {
+    const 名 = 队.shift()!
+    if (到.has(名)) continue
+    到.add(名)
+    for (const 下 of 出边.get(名) ?? []) if (!到.has(下)) 队.push(下)
+  }
+  return 到
+}
+
+/**
+ * 排坐标：完全按用户 2026-11-30 的口径。
+ *
+ * ① 深覆盖浅：从开始往下走，父给子 (x = 父x + (i - (n-1)/2)*m, y = 父y + m)；
+ *    只有「更深的到达」才覆盖已有的（这样汇合点的 y 是最长路径，不会出现同层横边）。
+ * ② 连不到结束的单元：x = -(父x + i*m)，自然是往左边长。
+ * ③ 同层等距：自顶向下，间隔 = max(2*相邻层像素宽度/(本层个数+1), m)，中点居中。
+ * ④ 连不到开始但能到结束的：从结束倒着算，放最右边一列。
+ * ⑤ 两头都不连的：放在开始那一排的右边，间隔 m。
+ */
+function 排坐标(
+  单元们: 单元[],
+  表: Map<string, 单元>,
+  开始?: string,
+  结束?: string,
+): { 坐标: Map<string, [number, number]>; 层数: number } {
   const 参与 = 单元们.filter((u) => u.类型 !== '循环向量')
+  const 出边 = new Map<string, string[]>()
+  const 入边 = new Map<string, string[]>()
+  for (const u of 参与) {
+    const 下们 = 普通出边(u, 表)
+    出边.set(u.名, 下们)
+    for (const 下 of 下们) {
+      const 组 = 入边.get(下) ?? []
+      组.push(u.名)
+      入边.set(下, 组)
+    }
+  }
 
-  const 层 = new Map<string, number>()
-  if (开始 && 表.has(开始)) 层.set(开始, 0)
+  // 「能到结束」的集合：结束自己 + 反向能走到结束的
+  const 到结束 = new Set<string>()
+  if (结束 && 表.has(结束)) {
+    const 队 = [结束]
+    while (队.length) {
+      const 名 = 队.shift()!
+      if (到结束.has(名)) continue
+      到结束.add(名)
+      for (const 上 of 入边.get(名) ?? []) if (!到结束.has(上)) 队.push(上)
+    }
+  }
 
-  // 反复松弛求最长路径（图里可能有环，用轮数兜住，不会死循环）
+  const ys = new Map<string, number>()
+  const xs = new Map<string, number>()
+  if (开始 && 表.has(开始)) {
+    ys.set(开始, 0)
+    xs.set(开始, 0)
+  }
+
+  // ① 深覆盖浅：反复松弛，深的那次覆盖浅的
   let 有变化 = true
   let 轮 = 0
   while (有变化 && 轮 <= 参与.length + 2) {
     有变化 = false
     轮++
     for (const u of 参与) {
-      const 我 = 层.get(u.名)
-      if (我 === undefined) continue
-      for (const 下 of 普通出边(u, 表)) {
-        const 目标 = 层.get(下)
-        if (目标 === undefined || 目标 < 我 + 1) {
-          层.set(下, 我 + 1)
-          有变化 = true
-        }
+      const 我y = ys.get(u.名)
+      if (我y === undefined) continue
+      const 我x = xs.get(u.名) ?? 0
+      const 下们 = 出边.get(u.名) ?? []
+      const n = 下们.length
+      for (let i = 0; i < n; i++) {
+        const 下 = 下们[i]
+        const 待y = 我y + 1
+        const 旧y = ys.get(下)
+        if (旧y !== undefined && 旧y >= 待y) continue // 不更深就不覆盖（同深度先到的算）
+        const 待x = 到结束.has(下)
+          ? 我x + (i - (n - 1) / 2) * 格宽
+          : -(我x + i * 格宽) // ② 连不到结束的往左边长
+        ys.set(下, 待y)
+        xs.set(下, 待x)
+        有变化 = true
       }
     }
   }
 
-  // 从开始走不到的：按它自己出发的最长链铺，从第 1 层开始（别越过开始）
-  const 残余 = 参与.filter((u) => !层.has(u.名))
-  for (const u of 残余) {
-    if (层.has(u.名)) continue
-    // 先在残余子图里跑一次最长路径
-    const 局 = new Map<string, number>([[u.名, 0]])
-    let 变 = true
-    let 轮2 = 0
-    while (变 && 轮2 <= 残余.length + 2) {
-      变 = false
-      轮2++
-      for (const v of 残余) {
-        const 我 = 局.get(v.名)
-        if (我 === undefined) continue
-        for (const 下 of 普通出边(v, 表)) {
-          if (!残余.includes(表.get(下)!)) continue
-          const 目标 = 局.get(下)
-          if (目标 === undefined || 目标 < 我 + 1) {
-            局.set(下, 我 + 1)
-            变 = true
-          }
-        }
+  // 结束永远在最下面
+  let 最大y = 0
+  for (const v of ys.values()) if (v > 最大y) 最大y = v
+  if (结束 && 表.has(结束)) {
+    ys.set(结束, 最大y + 1)
+    xs.set(结束, 0)
+    最大y += 1
+  }
+
+  // ③ 同层等距：先把每层成员按 x 排好，再自顶向下重新定 x
+  const 行们: string[][] = []
+  for (let L = 0; L <= 最大y; L++) 行们.push([])
+  for (const u of 参与) {
+    const L = ys.get(u.名)
+    if (L === undefined) continue
+    ;(行们[L] ??= []).push(u.名)
+  }
+  for (const 行 of 行们) 行.sort((a, b) => (xs.get(a) ?? 0) - (xs.get(b) ?? 0))
+
+  const 宽 = (行: string[]): number => {
+    let 大 = 0
+    for (const 名 of 行) 大 = Math.max(大, Math.abs(xs.get(名) ?? 0))
+    return 大
+  }
+
+  const 已排 = new Map<string, number>()
+  for (let L = 0; L < 行们.length; L++) {
+    const 行 = 行们[L]
+    if (!行.length) continue
+    // 一个单元独占一层时不重排：等距只对「同一层有两个以上」有意义，
+    // 否则单链（开始→甲→乙→结束）会被全都拉回中线，又叠成一条竖线（用户 m20911 的迷惑点）。
+    if (行.length === 1) {
+      已排.set(行[0], xs.get(行[0]) ?? 0)
+      continue
+    }
+    const 上宽 = L > 0 ? 宽(行们[L - 1]) : 0
+    const 下宽 = L + 1 < 行们.length ? 宽(行们[L + 1]) : 0
+    const 邻宽 = Math.max(上宽, 下宽)
+    const 间隔 = Math.max((2 * 邻宽) / (行.length + 1), 格宽)
+    for (let i = 0; i < 行.length; i++) {
+      已排.set(行[i], (i - (行.length - 1) / 2) * 间隔)
+    }
+  }
+
+  // ④ 连不到开始、但能到结束的：从结束倒着推，放最右边
+  const 已定位 = new Set([...ys.keys()])
+  let 右界 = 0
+  for (const v of 已排.values()) 右界 = Math.max(右界, v)
+  if (结束 && 表.has(结束) && 已排.has(结束)) {
+    const 到结束层 = new Map<string, number>([[结束, 0]])
+    const 队 = [结束]
+    while (队.length) {
+      const 名 = 队.shift()!
+      const 层 = 到结束层.get(名) ?? 0
+      for (const 上 of 入边.get(名) ?? []) {
+        if (已定位.has(上)) continue
+        if (到结束层.has(上)) continue
+        到结束层.set(上, 层 + 1)
+        队.push(上)
       }
     }
-    for (const [名, d] of 局) if (!层.has(名)) 层.set(名, d + 1)
-  }
-
-  return 层
-}
-
-/**
- * 重心法排层内顺序：先按「上一层邻居的平均序号」排，再按「下一层邻居的平均序号」排，
- * 来回扫几轮。没有邻居的保持原位。
- */
-function 排顺序(分层: string[][], 表: Map<string, 单元>): void {
-  const 序号 = () => {
-    const m = new Map<string, number>()
-    分层.forEach((行) => 行.forEach((名, i) => m.set(名, i)))
-    return m
-  }
-
-  for (let 轮 = 0; 轮 < 4; 轮++) {
-    // 向下：看上一层
-    for (let L = 1; L < 分层.length; L++) {
-      const 上 = 序号()
-      分层[L] = 分层[L]
-        .map((名, i) => {
-          const 前驱 = 表.get(名)?.下层 ?? []
-          const 值 = 前驱
-            .map((x) => 上.get(x))
-            .filter((n) => n !== undefined) as number[]
-          const 重心 = 值.length ? 值.reduce((a, b) => a + b, 0) / 值.length : i
-          return { 名, 重心, i }
-        })
-        .sort((a, b) => (a.重心 === b.重心 ? a.i - b.i : a.重心 - b.重心))
-        .map((x) => x.名)
-    }
-    // 向上：看下一层
-    for (let L = 分层.length - 2; L >= 0; L--) {
-      const 下 = 序号()
-      const 被子 = new Map<string, string[]>()
-      for (const [名, u] of 表) {
-        for (const 子 of u.下层 ?? []) {
-          if (!表.has(子)) continue
-          const 组 = 被子.get(子) ?? []
-          组.push(名)
-          被子.set(子, 组)
-        }
-      }
-      分层[L] = 分层[L]
-        .map((名, i) => {
-          const 后继 = (被子.get(名) ?? []).map((x) => 下.get(x)).filter((n) => n !== undefined) as number[]
-          const 重心 = 后继.length ? 后继.reduce((a, b) => a + b, 0) / 后继.length : i
-          return { 名, 重心, i }
-        })
-        .sort((a, b) => (a.重心 === b.重心 ? a.i - b.i : a.重心 - b.重心))
-        .map((x) => x.名)
+    右界 += 格宽
+    for (const [名, 层] of 到结束层) {
+      if (名 === 结束) continue
+      ys.set(名, (ys.get(结束) ?? 0) - 层)
+      已排.set(名, 右界)
+      已定位.add(名)
     }
   }
+
+  // ⑤ 两头都不连的：放在开始那一排的右边，间隔 m
+  let 尾 = 右界
+  for (const u of 参与) {
+    if (已定位.has(u.名)) continue
+    尾 += 格宽
+    ys.set(u.名, 0)
+    已排.set(u.名, 尾)
+    已定位.add(u.名)
+  }
+
+  // 落到像素：整体平移到画布内（客户端画布只往右下撑，负坐标会被裁掉）
+  let 最小x = 0
+  let 最小y = 0
+  for (const v of 已排.values()) 最小x = Math.min(最小x, v)
+  for (const v of ys.values()) 最小y = Math.min(最小y, v)
+
+  const 坐标 = new Map<string, [number, number]>()
+  for (const u of 参与) {
+    const x = 已排.get(u.名)
+    const y = ys.get(u.名)
+    if (x === undefined || y === undefined) continue
+    坐标.set(u.名, [Math.round(x - 最小x) + 左留, Math.round((y - 最小y) * 格高) + 上留])
+  }
+
+  const 层数 = 最大y - 最小y + 1
+  return { 坐标, 层数 }
 }
 
 export const 自动排列: 命令定义 = {
@@ -175,40 +254,15 @@ export const 自动排列: 命令定义 = {
     const 开始 = 蓝图.开始 ?? 单元们.find((u) => u.类型 === '开始')?.名
     const 结束 = 蓝图.结束 ?? 单元们.find((u) => u.类型 === '结束')?.名
 
-    const 层 = 算层(单元们, 开始)
+    const 布局 = 排坐标(单元们, 表, 开始, 结束)
 
-    // 结束永远在最下面
-    let 最大层 = 0
-    for (const v of 层.values()) if (v > 最大层) 最大层 = v
-    if (结束 && 表.has(结束)) {
-      层.set(结束, 最大层 + 1)
-      最大层 = 最大层 + 1
-    }
-
-    const 分层: string[][] = []
-    for (let i = 0; i <= 最大层; i++) 分层.push([])
-    for (const u of 单元们) {
-      if (u.类型 === '循环向量') continue // 回边不占格子
-      const L = 层.get(u.名) ?? 0
-      ;(分层[L] ??= []).push(u.名)
-    }
-
-    排顺序(分层, 表)
-
-    // 写坐标
     const 跳过: string[] = []
-    const 结果坐标 = new Map<string, [number, number]>()
-    for (let L = 0; L < 分层.length; L++) {
-      for (let i = 0; i < 分层[L].length; i++) {
-        结果坐标.set(分层[L][i], [左留 + i * 格宽, 上留 + L * 格高])
-      }
-    }
     for (const u of 单元们) {
       if (u.类型 === '循环向量') {
-        跳过.push(u.名)
+        跳过.push(u.名) // 回边不占格子
         continue
       }
-      const p = 结果坐标.get(u.名)
+      const p = 布局.坐标.get(u.名)
       if (p) u.坐标 = p
     }
 
@@ -219,8 +273,8 @@ export const 自动排列: 命令定义 = {
 
     return 成功({
       蓝图: 蓝图名,
-      排列: 结果坐标.size,
-      层数: 分层.length,
+      排列: 布局.坐标.size,
+      层数: 布局.层数,
       ...(跳过.length ? { 没占格子的: 跳过 } : {}),
     })
   },

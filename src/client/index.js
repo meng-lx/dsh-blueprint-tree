@@ -390,7 +390,12 @@ window.__ModuleLoader__.load({
         padding: '5px 10px',
         borderBottom: '1px solid var(--dsw-alias-border, #d0d7de)',
         flexShrink: 0,
-        flexWrap: 'wrap',
+        flexWrap: 'nowrap',
+        whiteSpace: 'nowrap',
+        overflowX: 'auto',
+        overflowY: 'hidden',
+        boxSizing: 'border-box',
+        height: 54,
         fontSize: 12,
       },
       小按钮: {
@@ -874,7 +879,7 @@ window.__ModuleLoader__.load({
         style: { cursor: 'pointer' },
         onClick: 元.点击,
       })
-      return React.createElement('g', { key: 元.键 }, 线, 热区)
+      return React.createElement('g', { key: 元.键, opacity: 元.弱化 ? 0.22 : undefined }, 线, 热区)
     }
 
       // 提示 / 报错 / 确认统一用弹窗（用户 2026-11-16）
@@ -952,12 +957,16 @@ window.__ModuleLoader__.load({
      * 根因：Electron 里 `window.prompt` 是被禁用的，永远返回 null，
      * 所以以前那版点「新建」什么都不发生。改成插件自己的输入框。
      */
-    function 输入弹窗(标题, 默认, 关, 确定) {
-      var 值 = 默认 || ''
-      var 提交 = function () {
-        var v = String(值 || '').trim()
+    function 输入弹窗(标题, 默认, 关, 确定, 测试选项) {
+      var 提交 = function (e) {
+        e.preventDefault()
+        var 字段 = e.currentTarget.elements
+        var v = 字段.namedItem('值').value.trim()
+        var 随机 = 字段.namedItem('随机')
+        var 上游 = 字段.namedItem('上游')
+        var 错 = 确定(v, { 随机: !!(随机 && 随机.checked), 上游: 上游 ? 上游.value.trim() : '' })
+        if (typeof 错 === 'string' && 错) { 字段.namedItem('输入错误').value = 错; return }
         关()
-        确定(v)
       }
       return React.createElement(
         'div',
@@ -977,7 +986,7 @@ window.__ModuleLoader__.load({
           onClick: 关,
         },
         React.createElement(
-          'div',
+          'form',
           {
             style: {
               minWidth: 300,
@@ -988,16 +997,14 @@ window.__ModuleLoader__.load({
               padding: '18px 20px',
             },
             onClick: function (e) { e.stopPropagation() },
+            onSubmit: 提交,
+            onKeyDown: function (e) { if (e.key === 'Escape') { e.stopPropagation(); 关() } },
           },
           React.createElement('div', { style: { fontSize: 13, color: '#1f2328', marginBottom: 10 } }, 标题),
           React.createElement('input', {
-            defaultValue: 值,
+            name: '值',
+            defaultValue: 默认 || '',
             autoFocus: true,
-            onChange: function (e) { 值 = e.target.value },
-            onKeyDown: function (e) {
-              if (e.key === 'Enter') 提交()
-              if (e.key === 'Escape') 关()
-            },
             style: {
               width: '100%',
               boxSizing: 'border-box',
@@ -1009,20 +1016,25 @@ window.__ModuleLoader__.load({
               fontFamily: 'inherit',
             },
           }),
+          React.createElement('output', { name: '输入错误', role: 'alert', style: { color: '#b42318' } }),
+          测试选项 ? React.createElement('div', { style: { marginTop: 10, color: '#1f2328', fontSize: 13 } },
+            React.createElement('label', null, React.createElement('input', { type: 'checkbox', name: '随机' }), '随机生成上游数据'),
+            测试选项.可手填 ? React.createElement('label', { style: { display: 'block', marginTop: 8 } }, '或手动提供上游 JSON（优先使用）',
+              React.createElement('textarea', { name: '上游', rows: 3, placeholder: '[{"来源":"上游单元","数据":{"x":1}}]', style: { display: 'block', width: '100%', boxSizing: 'border-box' } })) : null) : null,
           React.createElement(
             'div',
             { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 } },
-            React.createElement('button', { key: '取消', style: 样式.小按钮, onClick: 关 }, '取消'),
+            React.createElement('button', { key: '取消', type: 'button', style: 样式.小按钮, onClick: 关 }, '取消'),
             React.createElement(
               'button',
               {
                 key: '确定',
+                type: 'submit',
                 style: Object.assign({}, 样式.小按钮, {
                   background: '#1f883d',
                   color: '#fff',
                   borderColor: '#1f883d',
                 }),
-                onClick: 提交,
               },
               '确定',
             ),
@@ -1139,6 +1151,8 @@ window.__ModuleLoader__.load({
         var _内容 = useState(null)
         var 内容 = _内容[0]
         var 设内容 = _内容[1]
+        var 内容请求 = useRef(0)
+        function 关内容() { 内容请求.current++; 设内容(null) }
 
         // 测试 / 运行（用户 2026-11-18：「现在给页面加上测试和运行吧，三个按钮」）
         //  跑中 = 正在跑的命令名（按钮置灰 + 左上角显示进度）
@@ -1152,6 +1166,22 @@ window.__ModuleLoader__.load({
         // 用户 m19722：页面要记住「自己启动、准备停止的那一次运行」的标识。
         // 停止时一起发出去，Host 才能核对「是不是这一趟」；不知道就别停。
         var 运行标识 = useRef('')
+        var 单元测试队列 = useRef(null)
+        var 停止请求 = useRef('')
+        var 最近结果 = useRef(null)
+        var 视图已卸载 = useRef(false)
+        useEffect(function () {
+          视图已卸载.current = false
+          return function () {
+            视图已卸载.current = true
+            if (单元测试队列.current) 单元测试队列.current.停止 = true
+          }
+        }, [])
+        var _检查 = useState(null)
+        var 检查 = _检查[0]
+        var 设检查 = _检查[1]
+        var 检查请求 = useRef(0)
+        function 发布结果(记录) { 最近结果.current = 记录; 设结果(记录) }
 
         var _锚 = useState(null)
         var 锚 = _锚[0]
@@ -1191,7 +1221,8 @@ window.__ModuleLoader__.load({
         }
 
         function 开内容(名, 模式) {
-          if (!名) return
+          if (!名 || 当前路径箱.current !== 路径) return
+          var 内容号 = ++内容请求.current
           设内容({
             模式: 模式 || '编辑',
             名: 名,
@@ -1206,9 +1237,10 @@ window.__ModuleLoader__.load({
             读中: true, 存中: false, 错: '',
           })
           调('unit.get', { 项目: props.项目, 蓝图: 当前图, 单元: 名 }).then(function (r) {
+            if (内容号 !== 内容请求.current || 当前路径箱.current !== 路径) return
             if (!r || !r.ok) {
               var 消息 = (r && r.错误 && r.错误.消息) || '读不到这个单元'
-              设内容(function (旧) { return 旧 ? Object.assign({}, 旧, { 读中: false, 错: 消息 }) : 旧 })
+              设内容(function (旧) { return 旧 ? Object.assign({}, 旧, { 读中: false, 读失败: true, 错: 消息 }) : 旧 })
               return
             }
             var 数据 = r.数据 || {}
@@ -1218,11 +1250,13 @@ window.__ModuleLoader__.load({
               模式: 模式 || '编辑',
               名: 名,
               功能: 单元.功能 || '',
+               原功能: 单元.功能 || '',
               头: 拆.头,
               体: 拆.体,
               原体: 拆.体,
               尾: 拆.尾,
               有方法: !!数据.方法,
+              历史: Array.isArray(数据.历史) ? 数据.历史 : [],
               上层: 数据.上游 && 数据.上游.length ? 数据.上游 : 读上游(单元.上层),
               项目描述: 数据.项目描述 || '',
               蓝图单元: 数据.蓝图单元 || '',
@@ -1236,7 +1270,8 @@ window.__ModuleLoader__.load({
         // 保存：描述走 unit.update；正文改动走 method.write（发整段：头 + 正文 + 尾）
         // 新建态下只存描述 —— 骨架刚生成、还没到改正文的时候
         function 存内容() {
-          if (!内容 || 内容.存中 || 内容.读中) return
+          if (!内容 || 内容.存中 || 内容.读中 || 内容.读失败 || 当前路径箱.current !== 路径) return
+          var 内容号 = ++内容请求.current
           var 名 = 内容.名
           var 说明 = 内容.功能 || ''
           var 模式 = 内容.模式 || '编辑'
@@ -1247,44 +1282,45 @@ window.__ModuleLoader__.load({
           调('unit.update', { 项目: props.项目, 蓝图: 当前图, 单元: 名, 改: { 功能: 说明 } })
             .then(function (r) {
               if (!r || !r.ok) throw new Error((r && r.错误 && r.错误.消息) || '描述没存上')
-              if (模式 === '新建') return null
-              if (体 === 原体) return null
+              if (模式 !== '编辑' || 体 === 原体) return null
               // 空正文 = 把方法重置成插件骨架（用户 2026-11-22：单元强制绑定方法，不能删）
               if (!体.trim() && !内容.头) return null
               var 全文 = 体.trim() ? (内容.头 ? 内容.头 + '\n' + 体 + '\n' + (内容.尾 || '') : 体) : ''
               return 调('method.write', { 项目: props.项目, 蓝图: 当前图, 单元: 名, 方法: 全文 }).then(function (r2) {
-                if (!r2 || !r2.ok) throw new Error((r2 && r2.错误 && r2.错误.消息) || '方法没写进去')
+                if (!r2 || !r2.ok) throw new Error('描述已保存，方法未保存：' + ((r2 && r2.错误 && r2.错误.消息) || '未知错误'))
                 return r2
               })
             })
             .then(function (r2) {
+              if (当前路径箱.current !== 路径) return
+              if (内容号 !== 内容请求.current) return 重读图()
               var 重置了 = !!(r2 && r2.数据 && r2.数据.已重置)
               if (模式 === '新建') {
                 开内容(名, '编辑')
                 return 重读图()
               }
-              设内容(null)
+              关内容()
               return 重读图().then(function () {
-                if (重置了) 设提示('方法已重置成骨架 —— 正文空了，旧版本已进历史')
+                if (重置了 && 当前路径箱.current === 路径) 设提示('方法已重置成骨架 —— 正文空了，旧版本已进历史')
               })
             })
             .catch(function (e) {
+              if (内容号 !== 内容请求.current || 当前路径箱.current !== 路径) return
               var 消息 = (e && e.message) || String(e)
               设内容(function (旧) { return 旧 ? Object.assign({}, 旧, { 存中: false, 错: 消息 }) : 旧 })
             })
         }
 
+        var 图请求 = useRef(0)
+        var 当前路径箱 = useRef(路径)
+        var 视口记录 = useRef(new Map())
+        var _图错误 = useState('')
+        var 图错误 = _图错误[0]
+        var 设图错误 = _图错误[1]
+
         useEffect(function () {
-          设读中(true)
-        调('blueprint.graph', { 项目: props.项目, 蓝图: 路径[路径.length - 1] }).then(function (r) {
-            设读中(false)
-            if (r && r.ok) {
-              设图(r.数据)
-              设提示('')
-            } else {
-              设提示('读不到蓝图：' + ((r && r.错误 && r.错误.消息) || '未知'))
-            }
-          })
+          重读图()
+          return function () { 图请求.current++ }
         }, [props.项目, 路径])
 
         // 刷新（用户 2026-11-18）：人点「刷新」按钮、AI 调 page.refresh，都只把服务端序号 +1；
@@ -1318,8 +1354,11 @@ window.__ModuleLoader__.load({
           }
         }, [props.项目])
 
-        var 布 = 算布局(图)
-        var 单元们 = (图 && 图.单元) || []
+        var 布 = React.useMemo(function () { return 算布局(图) }, [图])
+        var 单元们 = React.useMemo(function () { return (图 && 图.单元) || [] }, [图])
+        var 按名 = React.useMemo(function () {
+          return new Map(单元们.map(function (u) { return [u.名, u] }))
+        }, [单元们])
 
         // 画布视图：滚轮缩放 + 左键拖空白平移（用户 2026-11-16「现在做一个滚轮
         // 缩放和左键点按空白拖动的功能」）。缩放以光标为中心，范围 0.2× ~ 3×。
@@ -1399,21 +1438,16 @@ window.__ModuleLoader__.load({
             设提示('「' + 从 + '」已经指向「' + 到 + '」了')
             return
           }
-          旧.push(到)
           设拉线(null)
           设悬(null)
-          调('unit.update', {
-            项目: props.项目,
-            蓝图: 当前图,
-            单元: 从,
-            改: { 下层: 旧 },
-          }).then(function (r) {
-            if (!r || !r.ok) {
-              设提示('建向量失败：' + ((r && r.错误 && r.错误.消息) || '未知'))
-              return
-            }
-            return 重读图()
-          })
+          if (旧.includes('$结束')) {
+            设确认框({
+              文字: '把出口从「' + 从 + '」移到「' + 到 + '」？\n旧出口将只指向新出口；新出口原有的下层会被替换为 $结束。',
+              动作: function () { 改单元(从, { 下层: [到] }) },
+            })
+            return
+          }
+          改单元(从, { 下层: 旧.concat(到) })
         }
 
         // 开始拖某个单元：记住起点和它原来的坐标（屏幕坐标换算成画布坐标
@@ -1458,9 +1492,11 @@ window.__ModuleLoader__.load({
           // 拖单元：鼠标位移除以缩放比，才是画布里的位移
           var u = 单元拖.current
           if (u) {
-            var ux = (e.clientX - u.起X) / 视图.k
-            var uy = (e.clientY - u.起Y) / 视图.k
-            if (!u.动过 && Math.abs(ux) + Math.abs(uy) < 3) return
+            var 屏幕X = e.clientX - u.起X
+            var 屏幕Y = e.clientY - u.起Y
+            if (!u.动过 && Math.abs(屏幕X) + Math.abs(屏幕Y) < 3) return
+            var ux = 屏幕X / 视图.k
+            var uy = 屏幕Y / 视图.k
             u.动过 = true
             设拖位({ 名: u.名, x: Math.round(u.原X + ux), y: Math.round(u.原Y + uy) })
             return
@@ -1521,14 +1557,61 @@ window.__ModuleLoader__.load({
           设拖中(false)
         }
 
-        // 重读当前图（改完单元后刷新画布）
+        // 刷新轮询和异步编辑回执都可能来自旧渲染；只读现在的路径，只收最后一次读图回执。
         function 重读图() {
+          var 目标 = 当前路径箱.current
+          var 号 = ++图请求.current
           设读中(true)
-          return 调('blueprint.graph', { 项目: props.项目, 蓝图: 路径[路径.length - 1] }).then(function (r) {
+          设图错误('')
+          return 调('blueprint.graph', { 项目: props.项目, 蓝图: 目标[目标.length - 1] }).then(function (r) {
+            if (号 !== 图请求.current || 目标 !== 当前路径箱.current) return
             设读中(false)
             if (r && r.ok) 设图(r.数据)
-            else 设提示('读不到蓝图：' + ((r && r.错误 && r.错误.消息) || '未知'))
+            else 设图错误((r && r.错误 && r.错误.消息) || '未知错误')
           })
+        }
+
+        var 图标题 = useRef(null)
+        var 路径栏 = useRef(null)
+        var 换图后聚焦 = useRef(false)
+        var _聚焦 = useState(false)
+        var 聚焦 = _聚焦[0]
+        var 设聚焦 = _聚焦[1]
+        useEffect(function () {
+          if (路径栏.current) 路径栏.current.scrollLeft = 路径栏.current.scrollWidth
+          if (换图后聚焦.current && 图标题.current) {
+            换图后聚焦.current = false
+            图标题.current.focus({ preventScroll: true })
+          }
+        }, [路径])
+
+        function 换图(目标) {
+          if (当前路径箱.current !== 路径 || JSON.stringify(目标) === JSON.stringify(路径)) return
+          视口记录.current.set(JSON.stringify(路径), 视图)
+          // 限制只浏览不写盘的历史视口缓存。
+          if (视口记录.current.size > 64) 视口记录.current.delete(视口记录.current.keys().next().value)
+          当前路径箱.current = 目标
+          图请求.current++
+          清选()
+          设聚焦(false)
+          设悬(null)
+          设拉线(null)
+          设拖位(null)
+          设拖中(false)
+          拖.current = null
+          单元拖.current = null
+          关内容()
+          设确认框(null)
+          检查请求.current++
+          设检查(null)
+          设输入(null)
+          设提示('')
+          设图错误('')
+          设读中(true)
+          设图(null)
+          设视图(视口记录.current.get(JSON.stringify(目标)) || { k: 1, x: 0, y: 0 })
+          换图后聚焦.current = true
+          设路径(目标)
         }
 
         // 点单元 = 选中（Ctrl 切换 / Shift 区间 / 单击单选）
@@ -1561,14 +1644,39 @@ window.__ModuleLoader__.load({
         var 可改标签 = ['无', '强制', '广播', '并发']
 
         function 改单元(名, 改) {
+          if (当前路径箱.current !== 路径) return
           return 调('unit.update', { 项目: props.项目, 蓝图: 当前图, 单元: 名, 改: 改 }).then(function (r) {
+            if (r && r.ok && 改.名) 视口记录.current.clear()
+            if (当前路径箱.current !== 路径) return
             if (!r || !r.ok) {
               设提示('改失败：' + ((r && r.错误 && r.错误.消息) || '未知'))
               return
             }
             设提示('')
+            if (改.名) 清选()
             return 重读图()
           })
+        }
+
+        function 改名(名) {
+          设输入({ 标题: '重命名「' + 名 + '」', 默认: 名, 动作: function (值) {
+            var 新名 = String(值 || '').trim()
+            if (新名 && 新名 !== 名) 改单元(名, { 名: 新名 })
+          } })
+        }
+
+        function 改状态(状态, 名们) {
+          function 提交() {
+            if (当前路径箱.current !== 路径) return
+            调('unit.status', { 项目: props.项目, 蓝图: 当前图, 单元: 名们, 状态: 状态 }).then(function (r) {
+              if (当前路径箱.current !== 路径) return
+              if (r && r.ok) 重读图()
+              else 设提示((r && r.错误 && r.错误.消息) || '状态未修改')
+            })
+          }
+          if (['报错', '废弃', '失效'].includes(状态)) {
+            设确认框({ 文字: '将 ' + 名们.length + ' 个单元标记为「' + 状态 + '」？正式运行时可能跳过这些单元。', 动作: 提交 })
+          } else 提交()
         }
 
         // 删除：先弹确认框（用户 2026-11-16：「删除的确认也是一样的弹窗」）
@@ -1651,19 +1759,21 @@ window.__ModuleLoader__.load({
           设输入({
             标题: '新单元的名字（类型：' + 类型 + '）',
             动作: function (名) {
-              if (!名) return
+              if (!名 || 当前路径箱.current !== 路径) return
+              var 内容号 = 内容请求.current
               调('unit.add', {
                 项目: props.项目,
                 蓝图: 当前图,
                 单元: { 名: 名, 类型: 类型 },
               }).then(function (r) {
+                if (当前路径箱.current !== 路径) return
                 if (!r || !r.ok) {
                   设提示('新建失败：' + ((r && r.错误 && r.错误.消息) || '未知'))
                   return
                 }
                 设提示('')
                 return 重读图().then(function () {
-                  开内容(名, '新建')
+                  if (内容号 === 内容请求.current) 开内容(名, '新建')
                 })
               })
             },
@@ -1764,6 +1874,11 @@ window.__ModuleLoader__.load({
                 )
               }),
             ),
+            React.createElement('select', {
+              'aria-label': '修改所选单元状态', value: '', style: 样式.小按钮,
+              onChange: function (e) { if (e.target.value) 改状态(e.target.value, 选.slice()) },
+            }, React.createElement('option', { value: '' }, '改状态…'),
+              ['正常', '提醒', '报错', '废弃', '失效'].map(function (s) { return React.createElement('option', { key: s, value: s }, s) })),
             React.createElement('span', { style: { flex: 1 } }),
             React.createElement(
               'span',
@@ -1782,6 +1897,26 @@ window.__ModuleLoader__.load({
         }
 
         // 先画箭头，再画单元（保证单元压在箭头上面）
+        var 单选格 = 选.length === 1 ? 按名.get(选[0]) : null
+        var 关系 = React.useMemo(function () {
+          var 上游 = new Set(), 下游 = new Set()
+          if (!单选格) return { 上游: 上游, 下游: 下游 }
+          单元们.forEach(function (源) {
+            if (源.类型 === '循环向量') return
+            ;(源.下层 || []).forEach(function (名) {
+              var 格 = 按名.get(名)
+              var 目标 = 格 && 格.类型 === '循环向量' ? (格.下层 || [])[0] : 名
+              if (!按名.has(目标) || 目标 === '$结束') return
+              if (目标 === 单选格.名) 上游.add(源.名)
+              if (源.名 === 单选格.名) 下游.add(目标)
+            })
+          })
+          return { 上游: 上游, 下游: 下游 }
+        }, [单元们, 按名, 单选格])
+        var 正在聚焦 = 聚焦 && !!单选格 && !拉线 && !拖位
+        function 邻边(从, 到) {
+          return !!单选格 && (从 === 单选格.名 || 到 === 单选格.名)
+        }
         var 箭头们 = []
         for (var i = 0; i < 单元们.length; i++) {
           var u = 单元们[i]
@@ -1820,17 +1955,11 @@ window.__ModuleLoader__.load({
 
             // 循环向量：不画节点，直接画一条红色箭头（用户 m05844：
             // 「循环按向量展示，红色的向量」）
-            var 下单元 = null
-            for (var t = 0; t < 单元们.length; t++) {
-              if (单元们[t].名 === 下) { 下单元 = 单元们[t]; break }
-            }
+            var 下单元 = 按名.get(下)
             if (下单元 && 下单元.类型 === '循环向量') {
               var 环目标 = (下单元.下层 || [])[0]
-              var 环单元 = null
-              for (var t2 = 0; t2 < 单元们.length; t2++) {
-                if (单元们[t2].名 === 环目标) { 环单元 = 单元们[t2]; break }
-              }
-              if (环目标 && 位[环目标]) {
+              var 环单元 = 按名.get(环目标)
+              if (我 && 环目标 && 位[环目标]) {
                 箭头们.push(
                   连线(
                     { x: 我.x, y: 我.y, 出: 出点(u, 我) },
@@ -1838,7 +1967,8 @@ window.__ModuleLoader__.load({
                     true,
                     (function (从名, 到名, 环名) {
                       return {
-                        键: '环:' + 从名 + '>' + 到名,
+                        键: '环:' + 从名 + '>' + 到名 + ':' + 环名,
+                         弱化: 正在聚焦 && !邻边(从名, 到名),
                         选中: !!(选线 && 选线.红 && 选线.从 === 从名 && 选线.环 === 环名),
                         点击: function (e) {
                           e.stopPropagation()
@@ -1865,6 +1995,7 @@ window.__ModuleLoader__.load({
                 (function (从名, 到名) {
                   return {
                     键: '线:' + 从名 + '>' + 到名,
+                     弱化: 正在聚焦 && !邻边(从名, 到名),
                     选中: !!(选线 && !选线.红 && 选线.从 === 从名 && 选线.到 === 到名),
                     点击: function (e) {
                       e.stopPropagation()
@@ -1882,7 +2013,7 @@ window.__ModuleLoader__.load({
 
         // 自动排列：悬浮在画布右上角，不占工具栏（用户 2026-11-16：
         // 「自动排列按钮是悬浮的,工具栏还是加自动排列之前的样子」）
-        // 位置用 absolute 钉在画布区域上方 —— 面包屑 ~33px + 工具栏 ~36px
+        // 相对画布定位，不依赖上方面包屑或工具条的高度。
         var 悬浮排列 = function () {
           return React.createElement(
             'button',
@@ -1890,7 +2021,7 @@ window.__ModuleLoader__.load({
               key: '自动排列',
               style: Object.assign({}, 样式.小按钮, {
                 position: 'absolute',
-                top: 78,
+                top: 12,
                 right: 14,
                 zIndex: 20,
                 background: '#ffffff',
@@ -1922,7 +2053,7 @@ window.__ModuleLoader__.load({
               title: '刷新当前页面（AI 也可以调 page.refresh 触发）',
               style: Object.assign({}, 样式.小按钮, {
                 position: 'absolute',
-                top: 116,
+                top: 48,
                 right: 14,
                 zIndex: 20,
                 background: '#ffffff',
@@ -1953,43 +2084,39 @@ window.__ModuleLoader__.load({
         }
 
         // 把命令返回折成「先一行结论，再附数据」的一段话
-        function 概括结果(标题, r) {
+        function 概括结果(标题, r, 命令) {
           var 行 = [标题]
+          var d = (r && r.数据) || {}
+          var 错 = r && r.错误
           if (!r || !r.ok) {
-            行.push('✗ 失败：' + ((r && r.错误 && r.错误.消息) || '未知错误'))
-            if (r && r.错误 && r.错误.类型) 行.push('类型：' + r.错误.类型)
-            if (r && r.数据) 行.push('', 截断(串(r.数据)))
-            return 行.join('\n')
+            行.push('请求结果：' + ((错 && 错.消息) || '未知错误'))
+            if (错 && 错.类型) 行.push('类型：' + 错.类型)
+            if (错 && 错.位置) 行.push('位置：' + (typeof 错.位置 === 'string' ? 错.位置 : 串(错.位置)))
           }
-          var d = r.数据 || {}
-          var 耗 = d.耗时毫秒 || {}
-          if (d.单元) {
-            行.push((d.失败 ? '✗' : '✓') + ' 单元「' + d.单元 + '」 ' + (d.成功 || 0) + '/' + (d.次数 || 1) + (d.并发 ? '（并发）' : '（串行）'))
-            if (d.耗时毫秒) {
-              行.push('耗时：总 ' + (耗.总 || 0) + ' ms / 平均 ' + (耗.平均 || 0) + ' ms / 最快 ' + (耗.最快 || 0) + ' / 最慢 ' + (耗.最慢 || 0))
-            }
-            if (d.错误 && d.错误.length) 行.push('错误：' + d.错误.join('；'))
-            if (d.没方法的上下游 && d.没方法的上下游.length) 行.push('没有方法、没给随机的上游：' + d.没方法的上下游.join('、'))
-            if (d.输出 !== undefined) 行.push('输出：' + 截断(串(d.输出), 1500))
-            return 行.join('\n')
+          var 耗 = d.耗时毫秒
+          if (命令 === 'test.unit' && typeof d.成功 === 'number') {
+            if (typeof d.并发 === 'boolean') 行.push('方式：' + (d.并发 ? '并发' : '串行'))
           }
-          if (d.蓝图 || d.入口) {
-            var 跑过 = d.跑了 || []
-            行.push((d.失败 ? '✗' : '✓') + ' 蓝图「' + (d.蓝图 || '') + '」 结局 ' + (d.结局 || '—') + '，跑了 ' + (跑过.length || 0) + ' 格')
-            if (d.耗时毫秒) 行.push('耗时：总 ' + (耗.总 || 0) + ' ms / 平均 ' + (耗.平均 || 0) + ' ms')
-            if (d.错误) 行.push('错误：' + d.错误)
-            if (d.日志) 行.push('日志：' + d.日志 + '（项目目录下）')
-            if (跑过.length) 行.push('跑过的单元：' + 跑过.join(' → '))
-            return 行.join('\n')
+          if (d.蓝图) 行.push('蓝图：' + d.蓝图)
+          if (d.结局) 行.push((命令 === 'run' ? '结局：' : '末次引擎回执：') + d.结局)
+          if (typeof d.结束信号 === 'boolean') 行.push('到达出口：' + (d.结束信号 ? '是' : '否'))
+          if (typeof d.成功 === 'number' || typeof d.失败 === 'number') {
+            行.push('测试：' + (d.次数 === undefined ? '' : '共 ' + d.次数 + ' 次；') + (d.成功 === undefined ? '' : '成功 ' + d.成功 + '；') + (d.失败 === undefined ? '' : '失败 ' + d.失败))
           }
-          if (d.结局) {
-            行.push((d.结局 === '完成' ? '✓' : '✗') + ' 结局：' + d.结局 + '，跑了 ' + ((d.跑过 && d.跑过.length) || 0) + ' 格')
-            if (d.跑到上限) 行.push('（到了步数上限，可能是循环没出口）')
-            if (d.剩下 && d.剩下.length) 行.push('卡住的单元：' + d.剩下.slice(0, 20).join('；'))
-            if (d.错误) 行.push('错误：' + d.错误)
-            return 行.join('\n')
+          if (耗) {
+            var 耗时 = ['总', '平均', '最快', '最慢'].filter(function (k) { return typeof 耗[k] === 'number' })
+            if (耗时.length) 行.push('耗时：' + 耗时.map(function (k) { return k + ' ' + 耗[k] + ' ms' }).join(' / '))
           }
-          return 行.join('\n') + '\n\n' + 截断(串(d))
+          if (d.跑到上限) 行.push('停止原因：已达步数上限')
+          if (d.日志) 行.push('日志文件：' + d.日志 + '（项目目录下；不代表历史归档）')
+          if (Array.isArray(d.跑了)) 行.push((命令 === 'run' ? '已执行' : '末次回执已执行') + '（' + d.跑了.length + ' 条）：' + 截断(d.跑了.join('、'), 1500))
+          var 字段 = { 剩下: '卡住位置', 跳过: '跳过', 落地: '运行前落失效', 过期: '已过期的记录', 改动: '运行前检查', 状态改动: '测试写入状态', 错误: '错误详情', 没方法的上下游: '缺少方法的上游', 输出: '输出' }
+          Object.keys(字段).forEach(function (k) {
+            var v = d[k]
+            if (v !== undefined && (!Array.isArray(v) || v.length)) 行.push(字段[k] + '：' + 截断(typeof v === 'string' ? v : 串(v), 1500))
+          })
+          if (行.length === 1) 行.push('未返回可识别的执行结果。')
+          return 行.join('\n')
         }
 
         // 用户 m19722：一次运行一个标识。页面自己生成、自己记住，停止时原样发回去。
@@ -2011,7 +2138,7 @@ window.__ModuleLoader__.load({
         // 用户 m14135：测试/运行结束后自动刷一次画布 —— 命令返回时状态已经落盘，
         // 前端只按返回时机重读图，不用改后端。
         function 跑命令(标题, 命令, 参数) {
-          if (跑中) return null
+          if (跑中 || 运行标识.current || 单元测试队列.current) return null
           设跑中(标题)
           设结果(null)
           var 号 = ''
@@ -2025,13 +2152,13 @@ window.__ModuleLoader__.load({
             .then(function (r) {
               忘标识(号)
               设跑中('')
-              设结果({ 标题: 标题, 文字: 概括结果(标题, r) })
+              发布结果({ 标题: 标题, 文字: 概括结果(标题, r, 命令) })
               重读图()
             })
             .catch(function (e) {
               忘标识(号)
               设跑中('')
-              设结果({ 标题: 标题, 文字: 标题 + '\n✗ ' + (e && e.message ? e.message : String(e)) })
+              发布结果({ 标题: 标题, 文字: 标题 + '\n✗ ' + (e && e.message ? e.message : String(e)) })
               重读图()
             })
         }
@@ -2046,17 +2173,33 @@ window.__ModuleLoader__.load({
           设输入({
             标题: '测试次数（选中 ' + 名们.length + ' 个单元，默认 1）',
             默认: '1',
-            动作: function (值) {
-              var 次 = parseInt(String(值 || '1'), 10)
-              if (!次 || 次 < 1) 次 = 1
-              if (次 > 1000) 次 = 1000
+            测试选项: { 可手填: 名们.length === 1 },
+            动作: function (值, 选项) {
+              if (运行标识.current || 单元测试队列.current) return
+              if (当前路径箱.current !== 路径) return
+              var 手填 = null
+              if (选项.上游) {
+                try {
+                  var 数据 = JSON.parse(选项.上游)
+                  手填 = Array.isArray(数据) ? 数据 : [数据]
+                  if (!手填.every(function (x) { return x && typeof x.来源 === 'string' && x.来源.trim() && x.数据 && typeof x.数据 === 'object' && !Array.isArray(x.数据) })) throw new Error('格式不符')
+                } catch (e) { return '上游应为 JSON，每项包含来源名称和数据对象。' }
+              }
+              var 字 = String(值 || '').trim() || '1'
+              var 次 = Number(字)
+              if (!/^\d+$/.test(字) || 次 < 1 || 次 > 1000) return '次数必须是 1–1000 的整数。'
+              var 队列 = { 停止: false }
+              单元测试队列.current = 队列
               var 行们 = []
               var 序 = 0
               设结果(null)
               var 跑下一个 = function () {
-                if (序 >= 名们.length) {
+                if (队列.停止 || 序 >= 名们.length) {
+                  单元测试队列.current = null
+                  if (视图已卸载.current) return
                   设跑中('')
-                  设结果({ 标题: '测试单元（' + 名们.length + ' 个 × ' + 次 + ' 次）', 文字: 行们.join('\n\n') })
+                  if (队列.停止) 行们.push('已停止后续排队的单元测试（未启动 ' + (名们.length - 序) + ' 个）。')
+                  发布结果({ 标题: '测试单元（' + 名们.length + ' 个 × ' + 次 + ' 次）', 文字: 行们.join('\n\n') })
                   重读图()
                   return
                 }
@@ -2066,8 +2209,11 @@ window.__ModuleLoader__.load({
                 // 用户 m19722：单元测试也是隔离任务，停止按钮要停得掉 —— 同样带标识。
                 var 号 = 新运行标识()
                 运行标识.current = 号
-                return 调('test.unit', { 项目: props.项目, 蓝图: 当前图, 单元: 名, 次数: 次, 本次运行: 号 })
-                  .then(function (r) { 行们.push(概括结果('单元「' + 名 + '」', r)) })
+                var 参数 = { 项目: props.项目, 蓝图: 当前图, 单元: 名, 次数: 次, 本次运行: 号 }
+                if (手填) 参数.上游 = 手填
+                else if (选项.随机) 参数.随机 = true
+                return 调('test.unit', 参数)
+                  .then(function (r) { 行们.push(概括结果('单元「' + 名 + '」', r, 'test.unit')) })
                   .catch(function (e) { 行们.push('单元「' + 名 + '」\n✗ ' + (e && e.message ? e.message : String(e))) })
                   .then(function () { 忘标识(号) })
                   .then(跑下一个)
@@ -2144,7 +2290,7 @@ window.__ModuleLoader__.load({
           )
         }
 
-        // 悬浮的三个按钮（左上角，和右上角的自动排列/刷新对称）
+        // 运行入口与图编辑入口分开；选中数量变化不能推动画布。
         var 悬浮跑 = function () {
           var 钮 = function (键, 文字, 颜色, 点) {
             return React.createElement(
@@ -2173,32 +2319,35 @@ window.__ModuleLoader__.load({
             {
               key: '跑组',
               style: {
-                position: 'absolute',
-                top: 78,
-                left: 14,
-                zIndex: 20,
                 display: 'flex',
                 alignItems: 'center',
+                whiteSpace: 'nowrap',
+                overflowX: 'auto',
+                overflowY: 'hidden',
+                boxSizing: 'border-box',
+                height: 54,
                 gap: 6,
+                padding: '5px 10px',
+                flexShrink: 0,
+                borderBottom: '1px solid var(--dsw-alias-border-l1, #d0d7de)',
               },
             },
             跑中 ? React.createElement('span', { style: { fontSize: 11, color: '#6e7781', marginRight: 2 } }, 跑中) : null,
-            钮('测试', 选.length ? '测试（' + 选.length + '）' : '测试', null, 点测试),
-            钮('项目测试', '项目测试', null, function () {
+            钮('测试', 选.length ? '测试所选单元（' + 选.length + '）' : '测试当前蓝图', null, 点测试),
+            钮('项目测试', '测试整个项目', null, function () {
               跑命令('项目测试 · ' + props.项目, 'test.project', { 项目: props.项目 })
             }),
-            钮('运行', '运行', '#1a7f37', function () {
+            钮('运行', '运行项目', '#1a7f37', function () {
               跑命令('运行 · ' + props.项目, 'run', { 项目: props.项目 })
             }),
-            // 用户 m13239「现在终止命令能用吗」：正在跑的时候才出现「停止」。
-            // 它不走「跑命令」（那会把「跑中」再设一遍），直接发 run.stop：
-            // 服务端往目标项目的 运行记录.json 写 要求结束，状态机每轮读一次就中止。
+            最近结果.current ? 导航钮('最近一次结果', function () { 设结果(最近结果.current) }) : null,
+            // 只停止本页持有的运行 ID，不用状态查询认领他人的任务。
             跑中
               ? React.createElement(
                   'button',
                   {
                     key: '停止',
-                    title: '终止：跑到下一个单元边界就停（已经跑完的单元不回滚）',
+                    title: '停止本页发起的任务和后续排队测试；已发生的操作不回滚',
                     style: Object.assign({}, 样式.小按钮, {
                       background: '#ffffff',
                       color: '#cf222e',
@@ -2209,20 +2358,25 @@ window.__ModuleLoader__.load({
                       e.stopPropagation()
                       // 用户 m19722：只说得出「停哪个项目」还不够 —— 必须带自己那一趟的
                       // 标识。没有标识就不发请求，免得把别人（或后来的一趟）停掉。
+                      var 队列 = 单元测试队列.current
+                      if (队列) 队列.停止 = true
                       var 号 = 运行标识.current
+                      if (!号 && 队列) return
                       if (!号) {
                         设提示('还不知道是哪一次运行（页面没启动过它，或者它已经结束了），先不要停')
                         return
                       }
+                      if (停止请求.current === 号) return
+                      停止请求.current = 号
                       调('run.stop', { 项目: props.项目, 本次运行: 号 }).then(function (r) {
+                        if (停止请求.current === 号) 停止请求.current = ''
+                        if (运行标识.current && 运行标识.current !== 号) return
                         var 数据 = (r && r.数据) || {}
-                        if (r && r.ok && 数据.已停止) {
-                          设提示('已停止：' + String(数据.本次运行 || 号))
-                        } else if (r && r.ok) {
-                          设提示(数据.提示 || '已发送终止请求，跑到下一个单元边界就停')
-                        } else {
-                          设提示('终止失败：' + ((r && r.错误 && r.错误.消息) || '未知原因'))
-                        }
+                        if (!r || !r.ok) 设提示('停止失败：' + ((r && r.错误 && r.错误.消息) || '未知原因'))
+                        else if (数据.已停止) 设提示('已停止：' + String(数据.本次运行 || 号))
+                        else if (数据.待处理) 设提示(数据.提示 || '已登记停止请求，等待任务启动。')
+                        else if (数据.要求结束) 设提示(数据.提示 || '已请求停止，尚未确认结束。')
+                        else 设提示(数据.提示 || '未登记停止请求。')
                       })
                     },
                   },
@@ -2234,10 +2388,28 @@ window.__ModuleLoader__.load({
 
         // ── 单元编辑弹窗（用户 m15373 草图）──────────────────────────
         // 「方法」框分三段：函数头 + 取数行（只读）、正文（可编辑）、结尾 `}`（只读）
+        function 替换方法(生成) {
+          var 名 = 内容.名
+          var 内容号 = 内容请求.current
+          var 文字 = 生成
+            ? '用已保存的单元说明和关联蓝图上下文请求 DSH 的模型？生成结果会直接写入方法；有旧方法时会进历史。'
+            : '用最近的历史版本替换「' + 名 + '」当前方法？'
+          设确认框({ 文字: 文字 + ' 弹窗里未保存的编辑不会保留。', 动作: function () {
+            if (内容号 !== 内容请求.current || 当前路径箱.current !== 路径) return
+            内容号 = ++内容请求.current
+            设内容(function (旧) { return Object.assign({}, 旧, { 存中: true, 错: '' }) })
+            调(生成 ? 'method.generate' : 'method.restore', { 项目: props.项目, 蓝图: 当前图, 单元: 名 }).then(function (r) {
+              if (内容号 !== 内容请求.current || 当前路径箱.current !== 路径) return
+              if (r && r.ok) { 开内容(名); 重读图(); return }
+              设内容(function (旧) { return Object.assign({}, 旧, { 存中: false, 错: (r && r.错误 && r.错误.消息) || (生成 ? '生成失败' : '还原失败') }) })
+            })
+          } })
+        }
         var 内容弹窗 = function () {
           if (!内容) return null
           var 新建态 = 内容.模式 === '新建'
-          var 可编辑 = !新建态 && !内容.读中
+          var 仅说明 = 内容.模式 === '子图说明'
+          var 可编辑 = !新建态 && !内容.读中 && !内容.读失败 && !内容.存中
           var 只读字 = { color: '#57606a', background: '#f6f8fa' }
 
           var 上游行 = function (项) {
@@ -2438,7 +2610,7 @@ window.__ModuleLoader__.load({
                 内容.存中 ? React.createElement('span', { style: { fontSize: 11, color: '#6e7781' } }, '保存中…') : null,
                 React.createElement(
                   'button',
-                  { style: 样式.小按钮, onClick: function () { 设内容(null) } },
+                  { style: 样式.小按钮, onClick: 关内容 },
                   '关闭',
                 ),
               ),
@@ -2459,6 +2631,7 @@ window.__ModuleLoader__.load({
               ),
               React.createElement('textarea', {
                 value: 内容.功能,
+                readOnly: 内容.读中 || 内容.读失败 || 内容.存中,
                 placeholder: '这一步要做什么（写方法、跑 AI 都要看它）',
                 onChange: function (e) {
                   var 值 = e.target.value
@@ -2480,7 +2653,7 @@ window.__ModuleLoader__.load({
                   flexShrink: 0,
                 },
               }),
-              React.createElement(
+              仅说明 ? null : React.createElement(
                 'div',
                 { style: { display: 'flex', alignItems: 'baseline', gap: 8, flexShrink: 0 } },
                 React.createElement('span', { style: { fontSize: 12, color: '#6e7781' } }, '方法'),
@@ -2488,7 +2661,17 @@ window.__ModuleLoader__.load({
                   新建态 ? '保存后会生成骨架，才能改正文' : '函数头 / 取数行 / 结尾的 } 由插件生成，不能改',
                 ),
               ),
-              方法块(),
+              仅说明 ? null : 方法块(),
+              !仅说明 && !新建态 ? React.createElement('button', {
+                style: Object.assign({}, 样式.小按钮, { alignSelf: 'flex-start', flexShrink: 0 }),
+                disabled: !可编辑 || !String(内容.原功能 || '').trim() || 内容.功能 !== 内容.原功能,
+                title: '请先保存非空的单元说明，再用 DSH 的模型生成方法',
+                onClick: function () { 替换方法(true) },
+              }, 'AI 生成方法') : null,
+              !仅说明 && 内容.历史 && 内容.历史.length ? React.createElement('details', { style: { maxHeight: 85, overflow: 'auto', flexShrink: 0 } },
+                React.createElement('summary', null, '方法历史（' + 内容.历史.length + '）'),
+                React.createElement('ul', null, 内容.历史.map(function (键) { return React.createElement('li', { key: 键 }, 键) })),
+                React.createElement('button', { style: 样式.小按钮, disabled: !可编辑, onClick: function () { 替换方法(false) } }, '还原最近版本')) : null,
               内容.错
                 ? React.createElement(
                     'div',
@@ -2502,7 +2685,7 @@ window.__ModuleLoader__.load({
                 { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, flexShrink: 0 } },
                 React.createElement(
                   'button',
-                  { style: 样式.小按钮, onClick: function () { 设内容(null) } },
+                  { style: 样式.小按钮, onClick: 关内容 },
                   '取消',
                 ),
                 React.createElement(
@@ -2514,6 +2697,7 @@ window.__ModuleLoader__.load({
                       color: '#ffffff',
                       cursor: 内容.存中 || 内容.读中 ? 'default' : 'pointer',
                     }),
+                    disabled: 内容.读中 || 内容.读失败 || 内容.存中,
                     onClick: 存内容,
                   },
                   内容.存中 ? '保存中…' : '保存',
@@ -2523,41 +2707,158 @@ window.__ModuleLoader__.load({
           )
         }
 
+        var 字淡 = 'var(--dsw-alias-label-secondary, #57606a)'
+        var 边色 = 'var(--dsw-alias-border-l1, #d0d7de)'
+        var 品牌色 = 'var(--dsw-alias-brand-primary, #0969da)'
+        var 区块底 = 'var(--dsw-alias-bg-layer-1, #fff)'
+        var 紧凑钮 = {
+          font: 'inherit', fontSize: 12, padding: '4px 8px', borderRadius: 6, cursor: 'pointer',
+          color: 'var(--dsw-alias-label-primary, #24292f)', background: 区块底, border: '1px solid ' + 边色,
+        }
+        function 导航钮(文字, 动作, 强调, 界面属性) {
+          return React.createElement('button', Object.assign({
+            type: 'button', title: 文字,
+            style: Object.assign({}, 紧凑钮, 强调 ? { color: 品牌色, borderColor: 品牌色, fontWeight: 600 } : {}),
+            onClick: 动作,
+          }, 界面属性), 文字)
+        }
+        function 定位格(名) {
+          var 点位 = 位[名]
+          var 盒 = 画布盒.current
+          if (!点位 || !盒) return
+          设选([名]); 设锚(名); 设选线(null); 设详情(null)
+          var k = Math.max(0.65, 视图.k)
+          设视图({ k: k, x: 盒.clientWidth / 2 - 点位.x * k, y: 盒.clientHeight / 2 - 点位.y * k })
+        }
+        function 交接行(标题, 邻居, 有出口) {
+          return React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' } },
+            React.createElement('span', { style: { color: 字淡, minWidth: 30 } }, 标题),
+            Array.from(邻居, function (名) { return 导航钮(名, function () { 定位格(名) }, false, { key: 名 }) }),
+            有出口 ? React.createElement('span', null, '本图出口') : null,
+            !邻居.size && !有出口 ? React.createElement('span', { style: { color: 字淡 } }, '—') : null,
+          )
+        }
+        function 查图(种类, 逆向) {
+          var 两格 = 逆向 ? 逆向.slice() : 选.slice()
+          var 参数 = { 项目: props.项目, 蓝图: 当前图 }
+          if (种类 === '校验') 参数.完整 = true
+          if (种类 === '目录') 参数.层数 = 2
+          if (种类 === '关系') {
+            if (两格.length !== 2) return
+            参数.上游单元 = 两格[0]; 参数.下游单元 = 两格[1]
+          }
+          var 号 = ++检查请求.current
+          设检查({ 种类: 种类, 两格: 两格, 读中: true })
+          调({ 校验: 'blueprint.validate', 目录: 'blueprint.detail', 关系: 'blueprint.between' }[种类], 参数).then(function (r) {
+            if (号 !== 检查请求.current || 当前路径箱.current !== 路径) return
+            设检查({ 种类: 种类, 两格: 两格, 数据: r && r.数据, 错: (!r || !r.ok) ? ((r && r.错误 && r.错误.消息) || '查询失败') : '' })
+          })
+        }
+        function 关闭检查() { 检查请求.current++; 设检查(null) }
+        function 检查弹窗() {
+          if (!检查) return null
+          var d = 检查.数据 || {}
+          var 种类 = 检查.种类
+          var 内容项 = []
+          if (种类 === '校验' && Array.isArray(d.问题)) {
+            内容项.push(React.createElement('p', { key: '汇总' }, '错误 ' + d.错误数 + ' · 警告 ' + d.警告数))
+            d.问题.forEach(function (p, i) {
+              var 名 = typeof p.位置 === 'string' ? p.位置 : ''
+              if (!Object.hasOwn(位, 名)) 名 = 名.replace(/\.下层$/, '')
+              内容项.push(React.createElement('div', { key: i }, p.级别, ' ', p.码, ' ', p.消息, ' ',
+                Object.hasOwn(位, 名) ? 导航钮('定位 ' + 名, function () { 关闭检查(); 定位格(名) }) : (p.位置 || '')))
+            })
+          }
+          if (种类 === '关系' && d.关系) {
+            内容项.push(React.createElement('p', { key: '关系' }, d.开始单元 + ' → ' + d.结束单元 + '：' + d.关系 + (d.有通路 ? '（有通路）' : '')))
+            ;['之间', '多上游软单元', '选择单元', '子蓝图'].forEach(function (k) {
+              if (Array.isArray(d[k]) && d[k].length) 内容项.push(React.createElement('div', { key: k }, k + '：' + d[k].join('、')))
+            })
+          }
+          if (种类 === '目录' && Array.isArray(d.蓝图)) {
+            var 子图集 = new Set(单元们.filter(function (u) { return u.类型 === '子蓝图' }).map(function (u) { return u.名 }))
+            d.蓝图.forEach(function (u) {
+              var 可进 = 子图集.has(u.名) && !路径.includes(u.名) && u.功能 !== '(缺文件)'
+              内容项.push(React.createElement('div', { key: u.名 }, 可进 ? 导航钮(u.名, function () { 换图(路径.concat(u.名)) }) : u.名,
+                u.同步性 == null ? '' : ' · 同步性 ' + u.同步性, u.功能 && u.功能 !== '-' ? ' · ' + u.功能 : ''))
+            })
+          }
+          return React.createElement('div', { style: { position: 'absolute', inset: 0, zIndex: 320, display: 'grid', placeItems: 'center', background: '#0005' } },
+            React.createElement('section', { role: 'dialog', 'aria-modal': true, 'aria-label': '蓝图' + 种类, style: { width: 'min(620px, 90%)', maxHeight: '75%', overflow: 'auto', background: 区块底, padding: 14, borderRadius: 8 },
+              onKeyDown: function (e) { if (e.key === 'Escape') { e.stopPropagation(); 关闭检查() } } },
+              React.createElement('strong', null, 当前图 + ' · ' + 种类), ' ', 导航钮('关闭', 关闭检查, false, { autoFocus: true }), ' ',
+              种类 === '关系' && !检查.读中 ? 导航钮('交换方向', function () { 查图('关系', 检查.两格.slice().reverse()) }) : null,
+              检查.读中 ? React.createElement('p', { role: 'status' }, '查询中…') : null,
+              检查.错 ? React.createElement('p', { role: 'alert' }, 检查.错) : null,
+              内容项))
+        }
+        var 图级问题 = 图 && Array.isArray(图.图级报错) ? 图.图级报错 : []
+        var 单元问题 = Object.entries((图 && 图.报错) || {})
+        var 问题总数 = 图级问题.length + 单元问题.length
+
         return React.createElement(
           'div',
           { style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' } },
-          React.createElement(
-            'div',
-            { style: { display: 'flex', alignItems: 'center', padding: '6px 10px', fontSize: 12, borderBottom: '1px solid var(--dsw-alias-border, #d0d7de)', flexShrink: 0 } },
-            路径.map(function (名, 序) {
-              return React.createElement(
-                'span',
-                { key: 名 + 序 },
-                序 ? React.createElement('span', { style: { margin: '0 6px', color: '#8c959f' } }, '>>') : null,
-                React.createElement(
-                  'span',
-                  {
-                    style: 序 === 路径.length - 1 ? { fontWeight: 600 } : { cursor: 'pointer', color: '#0969da' },
-                    onClick: function () { 设路径(路径.slice(0, 序 + 1)) },
-                  },
-                  名,
-                ),
-              )
-            }),
+          React.createElement('header', {
+            style: { padding: '8px 10px', flexShrink: 0, background: 区块底, borderBottom: '1px solid ' + 边色, minWidth: 0 },
+          },
+            React.createElement('nav', { 'aria-label': '蓝图路径', style: { display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 } },
+              路径.length > 1 ? 导航钮('← 父图', function () { 换图(路径.slice(0, -1)) }, false, {
+                'aria-label': '返回父图：' + 路径[路径.length - 2], style: Object.assign({}, 紧凑钮, { flexShrink: 0 }),
+              }) : null,
+              React.createElement('div', { ref: 路径栏, style: { display: 'flex', alignItems: 'center', flex: 1, minWidth: 0, gap: 6, overflowX: 'auto', whiteSpace: 'nowrap' } },
+                路径.map(function (名, 序) {
+                  return React.createElement('span', { key: 序, style: { display: 'flex', flexShrink: 0, gap: 6, alignItems: 'center' } },
+                    序 ? React.createElement('span', { 'aria-hidden': true, style: { color: 字淡 } }, '/') : null,
+                    序 < 路径.length - 1
+                      ? 导航钮(名, function () { 换图(路径.slice(0, 序 + 1)) })
+                      : React.createElement('strong', { ref: 图标题, role: 'heading', 'aria-level': 2, 'aria-current': 'page', tabIndex: -1, title: 名, style: { fontSize: 15 } }, 名),
+                  )
+                }),
+              ),
+            ),
           ),
-          工具栏(),
-          // 悬浮在画布右上角的「自动排列」（用户 2026-11-16）
-          悬浮排列(),
-          // 自动排列下面的「刷新」（用户 2026-11-18）
-          悬浮刷新(),
-          // 左上角：测试 / 项目测试 / 运行（用户 2026-11-18）
-          悬浮跑(),
+          图 ? 工具栏() : null,
+          // 常驻固定高度：选中、清选或展开拓扑问题只会改变栏内内容。
+          React.createElement('div', { style: { height: 108, maxHeight: '25%', overflow: 'auto', flexShrink: 0 } },
+            图 ? React.createElement('div', { style: { display: 'flex', gap: 6, padding: '4px 10px', overflowX: 'auto', whiteSpace: 'nowrap' } },
+              导航钮('校验当前蓝图', function () { 查图('校验') }),
+              导航钮('本图子蓝图目录', function () { 查图('目录') }),
+              选.length === 2 ? 导航钮('查两格关系', function () { 查图('关系') }) : null) : null,
+            问题总数 ? React.createElement('details', { key: JSON.stringify(路径), style: { padding: '5px 10px', fontSize: 12, borderBottom: '1px solid ' + 边色 } },
+              React.createElement('summary', { style: { color: 'var(--dsw-alias-state-error-primary, #b42318)', cursor: 'pointer' } }, '拓扑问题 · ' + 问题总数 + ' 项'),
+              React.createElement('ul', { style: { paddingLeft: 18, display: 'grid', gap: 4 } },
+                图级问题.map(function (消息, i) { return React.createElement('li', { key: '图' + i }, 消息) }),
+                单元问题.map(function (项) { return React.createElement('li', { key: 项[0] },
+                  位[项[0]] ? 导航钮(项[0], function () { 定位格(项[0]) }) : 项[0], '：', 项[1],
+                ) }),
+              ),
+            ) : null,
+            单选格 ? React.createElement('section', {
+              'aria-label': '选中单元与直接交接', style: { display: 'grid', gap: 5, padding: '6px 10px', fontSize: 12, borderBottom: '1px solid ' + 边色, background: 区块底 },
+            },
+              React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                React.createElement('strong', null, 单选格.名),
+                React.createElement('span', { style: { color: 字淡 } }, [单选格.类型, 单选格.状态].filter(Boolean).join(' · ')),
+                单选格.类型 === '子蓝图'
+                  ? 导航钮('进入子图 →', function () { 换图(路径.concat(单选格.名)) }, true, { 'aria-label': '进入子图：' + 单选格.名 })
+                  : 导航钮('查看内容', function () { 开内容(单选格.名) }),
+                单选格.类型 === '子蓝图' ? 导航钮('编辑子图说明', function () { 开内容(单选格.名, '子图说明') }) : null,
+                导航钮('重命名', function () { 改名(单选格.名) }),
+                导航钮('聚焦上下游', function () { 设聚焦(!聚焦) }, 聚焦, { 'aria-pressed': 聚焦 }),
+              ),
+              交接行('上游', 关系.上游, false),
+              交接行('下游', 关系.下游, (单选格.下层 || []).includes('$结束')),
+            ) : null,
+          ),
+          图 || 跑中 ? 悬浮跑() : null,
           // 提示 / 报错统一弹窗（用户 2026-11-16）
           提示弹窗(提示, function () { 设提示('') }),
           确认框 ? 提示弹窗(确认框.文字, function () { 设确认框(null) }, 确认框.动作) : null,
-          输入 ? 输入弹窗(输入.标题, 输入.默认, function () { 设输入(null) }, 输入.动作) : null,
+          输入 ? 输入弹窗(输入.标题, 输入.默认, function () { 设输入(null) }, 输入.动作, 输入.测试选项) : null,
           // 测试 / 运行跑完的结果（用户 2026-11-18）
           结果弹窗(),
+          检查弹窗(),
           React.createElement(
                 'div',
                 {
@@ -2592,6 +2893,18 @@ window.__ModuleLoader__.load({
                     松开(e)
                   },
                 },
+                图 ? React.createElement('div', { onMouseDown: function (e) { e.stopPropagation() } }, 悬浮排列(), 悬浮刷新()) : null,
+                !图 || 图错误 ? React.createElement('div', {
+                  role: 图错误 ? 'alert' : 'status',
+                  onMouseDown: function (e) { e.stopPropagation() },
+                  onClick: function (e) { e.stopPropagation() },
+                  style: {
+                    position: 'absolute', inset: '12px auto auto 12px', maxWidth: 图 ? 'calc(100% - 124px)' : 'calc(100% - 24px)',
+                    padding: 10, borderRadius: 8, zIndex: 21, background: 区块底, border: '1px solid ' + 边色, fontSize: 12,
+                  },
+                }, 图错误 ? '读不到「' + 当前图 + '」：' + 图错误 : '正在加载「' + 当前图 + '」…',
+                  图错误 ? React.createElement('div', { style: { marginTop: 6 } }, 导航钮('重试', 重读图)) : null,
+                ) : null,
                 详情
                   ? (function () {
                       var 找 = 单元们.filter(function (x) { return x.名 === 详情 })[0]
@@ -2688,6 +3001,16 @@ window.__ModuleLoader__.load({
                         'g',
                         {
                           key: u.名 + '-hit',
+                          role: 'button',
+                          tabIndex: 0,
+                          'aria-label': [u.名, u.类型, u.状态].filter(Boolean).join(' · '),
+                          'aria-pressed': 选.includes(u.名),
+                          opacity: 正在聚焦 && u.名 !== 单选格.名 && !关系.上游.has(u.名) && !关系.下游.has(u.名) ? 0.28 : undefined,
+                          onKeyDown: function (e) {
+                            if (e.key !== 'Enter' && e.key !== ' ') return
+                            e.preventDefault(); e.stopPropagation()
+                            设选([u.名]); 设锚(u.名); 设选线(null)
+                          },
                           onMouseDown: function (e) { 拖单元(e, u) },
                           onMouseEnter: function () { 设悬(u.名) },
                           onMouseLeave: function () {
@@ -2695,7 +3018,7 @@ window.__ModuleLoader__.load({
                           },
                           onDoubleClick:
                             u.类型 === '子蓝图'
-                              ? function () { 设路径(路径.concat(u.名)) }
+                              ? function () { if (Date.now() - 刚拖过.current >= 300) 换图(路径.concat(u.名)) }
                               : function (e) { e.stopPropagation(); 开内容(u.名) },
                           style: { cursor: 拖位 && 拖位.名 === u.名 ? 'grabbing' : 'pointer' },
                         },
@@ -3161,7 +3484,7 @@ window.__ModuleLoader__.load({
       })
 
       var 内容 = 选中
-        ? React.createElement(蓝图视图, { 项目: 选中 })
+        ? React.createElement(蓝图视图, { key: 选中, 项目: 选中, 蓝图: (项目们.find(function (p) { return p.名 === 选中 }) || {}).蓝图 })
         : 项目们.length
         ? React.createElement(
             'div',
@@ -3209,7 +3532,7 @@ window.__ModuleLoader__.load({
             ? React.createElement(
                 'button',
                 { style: 样式.按钮, onClick: function () { 设选中(null); 设路径(['主蓝图']); 设提示('') } },
-                '返回',
+                '项目列表',
               )
             : [
                 React.createElement('button', { key: '刷新', style: 样式.按钮, onClick: 刷新 }, '刷新'),

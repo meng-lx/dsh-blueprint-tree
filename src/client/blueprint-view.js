@@ -607,7 +607,44 @@ window.__ModuleLoader__.load({
       return { x: c.x, y: 形上沿(u, c.y) }
     }
 
-    function 单元图形(u, cx, cy, 点, 选中) {
+    /**
+     * 选中框：全页只有这一处画选中（用户 2026-11-30「只写一种展示方式」）。
+     * 几何固定，深灰 = 被选中，黑 = 当前那一个；不再有任何虚线/focus 外框。
+     */
+    var 选中框几何 = { 宽: 68, 高: 60, 圆角: 8, 线宽: 2 }
+    function 框颜色(色) {
+      return 色 === '黑' ? '#1f2328' : '#6e7781'
+    }
+    function 框(色, cx, cy, key) {
+      return React.createElement('rect', {
+        key: key,
+        x: cx - 选中框几何.宽 / 2,
+        y: cy - 选中框几何.高 / 2,
+        width: 选中框几何.宽,
+        height: 选中框几何.高,
+        rx: 选中框几何.圆角,
+        fill: 'none',
+        stroke: 框颜色(色),
+        strokeWidth: 选中框几何.线宽,
+        shapeRendering: 'geometricPrecision',
+        style: { pointerEvents: 'none' },
+      })
+    }
+    /**
+     * 选中框（用户 2026-11-30）：Windows 那套「选中 + 最后选中」。
+     *   所有被选中的单元 ⇒ 深灰框；
+     *   最后点中的那一个 ⇒ 再叠一条同样几何的黑框，画在后面（压在灰框上面）。
+     * 只有一个绘制入口，灰框/黑框同尺寸同位置，靠颜色和层级区分。
+     */
+    function 选中框(cx, cy, 选中, 当前) {
+      if (!选中 && !当前) return null
+      return React.createElement('g', { style: { pointerEvents: 'none' } },
+        选中 ? 框('灰', cx, cy, '灰') : null,
+        当前 ? 框('黑', cx, cy, '黑') : null,
+      )
+    }
+
+    function 单元图形(u, cx, cy, 点, 选中, 当前) {
       var 类型 = u.类型
       // 填充 = 状态色，边框 = 标签色（用户 m12745）；颜色与透明度都来自 主题设置.json
       var 描边 = { fill: 填充色(u.状态), stroke: 外框色(u.标签), strokeWidth: 外框粗细() }
@@ -693,23 +730,9 @@ window.__ModuleLoader__.load({
         {
           key: u.名,
           onClick: 点,
-          style: Object.assign({}, 点 ? { cursor: 'pointer' } : null, 组滤镜('外框')),
+          style: Object.assign({}, 点 ? { cursor: 'pointer' } : null, { outline: 'none' }, 组滤镜('外框')),
         },
-        // 选中标记（用户 2026-11-16）：虚线框套在外面
-        选中
-          ? React.createElement('rect', {
-              x: cx - 34,
-              y: cy - 30,
-              width: 68,
-              height: 60,
-              rx: 8,
-              fill: 'none',
-              stroke: '#0969da',
-              strokeWidth: 1.5,
-              strokeDasharray: '4 3',
-              style: { pointerEvents: 'none' },
-            })
-          : null,
+        选中框(cx, cy, 选中, 当前),
 
         形,
         React.createElement(
@@ -1006,14 +1029,7 @@ window.__ModuleLoader__.load({
         React.createElement(
           'form',
           {
-            style: {
-              minWidth: 300,
-              maxWidth: 460,
-              ...界面底('弹窗'),
-              borderRadius: 10,
-              boxShadow: '0 8px 32px rgba(27,31,36,0.28)',
-              padding: '18px 20px',
-            },
+            style: Object.assign({}, 样式.弹窗, { minWidth: 300, maxWidth: 460 }),
             onClick: function (e) { e.stopPropagation() },
             onSubmit: 提交,
             onKeyDown: function (e) { if (e.key === 'Escape') { e.stopPropagation(); 关() } },
@@ -1023,16 +1039,7 @@ window.__ModuleLoader__.load({
             name: '值',
             defaultValue: 默认 || '',
             autoFocus: true,
-            style: {
-              width: '100%',
-              boxSizing: 'border-box',
-              padding: '6px 10px',
-              ...界面字('正文'),
-              border: '1px solid #d0d7de',
-              borderRadius: 6,
-              outline: 'none',
-              ...界面字('输入框'),
-            },
+            style: 样式.输入,
           }),
           React.createElement('output', { name: '输入错误', role: 'alert', style: { color: varColor('错误') } }),
           测试选项 ? React.createElement('div', { style: { marginTop: 10, color: varColor('正文'), ...界面字('正文') } },
@@ -1409,11 +1416,45 @@ window.__ModuleLoader__.load({
         var 设拖位 = _拖位[1]
         var 单元拖 = useRef(null)
 
+        // 松手后先把位置留在前端（用户 2026-11-30）：避免「先弹回原位、再跳到新位」。
+        // 键 = 蓝图名 + \u0000 + 单元名，换图时自然失效。
+        var _落位 = useState({})
+        var 落位 = _落位[0]
+        var 设落位 = _落位[1]
+        function 记落位(蓝图名, 名, x, y) {
+          设落位(function (旧) {
+            var 新 = Object.assign({}, 旧)
+            新[蓝图名 + "\u0000" + 名] = { x: x, y: y }
+            return 新
+          })
+        }
+        function 清落位(蓝图名, 名) {
+          设落位(function (旧) {
+            var 键 = 蓝图名 + "\u0000" + 名
+            if (!旧[键]) return 旧
+            var 新 = Object.assign({}, 旧)
+            delete 新[键]
+            return 新
+          })
+        }
+
         // 画的时候用 位 代替 布.坐标，这样拖动过程中箭头也跟着动
         var 位 = 布.坐标
         if (拖位) {
           位 = Object.assign({}, 布.坐标)
           位[拖位.名] = { x: 拖位.x, y: 拖位.y }
+        }
+        // 松手后还没跟后端对上的位置继续压在上面（用户 2026-11-30）
+        var 当前蓝图名 = 路径[路径.length - 1]
+        var 落位键们 = Object.keys(落位)
+        if (落位键们.length) {
+          位 = Object.assign({}, 位)
+          for (var 落位i = 0; 落位i < 落位键们.length; 落位i++) {
+            var 落位键 = 落位键们[落位i]
+            var 落位刀 = 落位键.indexOf("\u0000")
+            if (落位键.slice(0, 落位刀) !== 当前蓝图名) continue
+            位[落位键.slice(落位刀 + 1)] = 落位[落位键]
+          }
         }
 
         // —— 创建向量（用户 2026-11-16：「鼠标移动到单元时,单元图形下方中部出现
@@ -1570,19 +1611,9 @@ window.__ModuleLoader__.load({
               刚拖过.current = Date.now()
               设选([])
               设锚(null)
-              调('unit.update', {
-                项目: props.项目,
-                蓝图: 路径[路径.length - 1],
-                单元: u.名,
-                改: { 坐标: [落.x, 落.y] },
-              }).then(function (r) {
-                if (r && r.ok) {
-                  设提示('')
-                  重读图()
-                } else {
-                  设提示('坐标没存上：' + ((r && r.错误 && r.错误.消息) || '未知'))
-                }
-              })
+              var 拖蓝图 = 路径[路径.length - 1]
+              记落位(拖蓝图, u.名, 落.x, 落.y)
+              收坐标(拖蓝图, u.名, 落.x, 落.y)
             }
             return
           }
@@ -1593,6 +1624,53 @@ window.__ModuleLoader__.load({
         }
 
         // 刷新轮询和异步编辑回执都可能来自旧渲染；只读现在的路径，只收最后一次读图回执。
+        // 坐标对表（用户 2026-11-30）：松手后前端先认这个位置，再写后端、读回对比；
+        // 不一致就再写再读，最多 5 轮。写失败或到 5 轮仍不一致，就直接摆后端数据。
+        function 收坐标(蓝图名, 名, x, y) {
+          var 轮 = 0
+          function 试() {
+            轮++
+            return 调('unit.update', {
+              项目: props.项目,
+              蓝图: 蓝图名,
+              单元: 名,
+              改: { 坐标: [x, y] },
+            }).then(function (r) {
+              if (!r || !r.ok) {
+                设提示('坐标没存上：' + ((r && r.错误 && r.错误.消息) || '未知'))
+                清落位(蓝图名, 名)
+                return 重读图()
+              }
+              return 调('blueprint.graph', { 项目: props.项目, 蓝图: 蓝图名 }).then(function (g) {
+                if (!g || !g.ok) {
+                  清落位(蓝图名, 名)
+                  return 重读图()
+                }
+                var 后端 = ((g.数据 && g.数据.单元) || []).filter(function (v) { return v.名 === 名 })[0]
+                var 坐标 = 后端 && 后端.坐标
+                if (坐标 && 坐标[0] === x && 坐标[1] === y) {
+                  设提示('')
+                  设图(g.数据)
+                  清落位(蓝图名, 名)
+                  return
+                }
+                if (轮 >= 5) {
+                  设图(g.数据)
+                  清落位(蓝图名, 名)
+                  设提示('坐标没能和后端对上，已显示后端的位置')
+                  return
+                }
+                return 试()
+              })
+            })
+          }
+          return 试().catch(function (e) {
+            清落位(蓝图名, 名)
+            设提示('坐标没存上：' + (e && e.message ? e.message : e))
+            return 重读图()
+          })
+        }
+
         function 重读图() {
           var 目标 = 当前路径箱.current
           var 号 = ++图请求.current
@@ -1856,7 +1934,12 @@ window.__ModuleLoader__.load({
             if (!选线) return []
             return [React.createElement('div', { key: '线', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
               块('向量', [
-                React.createElement('button', { key: '删', style: 样式.小按钮, onClick: function () { 真的删线(选线) } }, '删除'),
+                // 用户 m21185：「向量的删除改成和单元一样的红色」——与删单元的按钮同一套色
+                React.createElement('button', {
+                  key: '删',
+                  style: Object.assign({}, 样式.小按钮, { color: 'var(--dsw-alias-state-error-primary, #cf222e)', borderColor: 'var(--dsw-alias-state-error-primary, #cf222e)' }),
+                  onClick: function () { 真的删线(选线) },
+                }, '删除'),
                 React.createElement('button', { key: '取消', style: 样式.小按钮, onClick: function () { 设选线(null) } }, '取消选择'),
               ]))]
           }
@@ -2999,7 +3082,9 @@ window.__ModuleLoader__.load({
                       if (!c) return null
                       // 单击选中（子蓝图也能选，双击仍然进子图）
                       var 点 = function (e) { e.stopPropagation(); 点单元(e, u.名) }
-                      var g = 单元图形(u, c.x, c.y, 点, 选.indexOf(u.名) !== -1)
+                      // 「当前那一个」= 最后点中的（锚），多选时也只有一个黑框；框选没有锚时退化成最后一个（用户 m20796/m20822）。
+                      var 当前名 = 锚 && 选.indexOf(锚) !== -1 ? 锚 : (选.length ? 选[选.length - 1] : null)
+                      var g = 单元图形(u, c.x, c.y, 点, 选.indexOf(u.名) !== -1, 当前名 === u.名)
                       // 悬停（或正在从它拉线）时，下方中部露一个小圆圈
                       var 露 = 悬 === u.名 || (拉线 && 拉线.从 === u.名)
                       // 按住拖动 = 改坐标；子蓝图双击还要进子图
@@ -3007,8 +3092,10 @@ window.__ModuleLoader__.load({
                         'g',
                         {
                           key: u.名 + '-hit',
-                          role: 'button',
-                          tabIndex: 0,
+                          // 不设 role/tabIndex：SVG 可聚焦元素会被浏览器画上默认 focus 外框，
+                          // 那是页面上「第二个框」的来源（用户 2026-11-30）。
+                          focusable: 'false',
+                          style: { outline: 'none' },
                           'aria-label': [u.名, u.类型, u.状态].filter(Boolean).join(' · '),
                           'aria-pressed': 选.includes(u.名),
                           opacity: 正在聚焦 && u.名 !== 单选格.名 && !关系.上游.has(u.名) && !关系.下游.has(u.名) ? 0.28 : undefined,
