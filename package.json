@@ -1,6 +1,6 @@
 {
   "name": "dsh-blueprint-tree",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "把项目画成谁先跑、谁拿谁数据的图：AI 只改一格，你只审一格。",
   "keywords": [
     "deepseek",
